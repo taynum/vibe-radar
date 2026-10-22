@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Clash Display", "Instrument Sans", -apple-system, sans-serif;
+
+  /* vibe/vibe brand yellow replaces every purple (violet-*) in the app */
+  --color-violet-200: #f1fd9b;
+  --color-violet-300: #e8fb55;
+  --color-violet-400: #dff902;
+  --color-violet-500: #c4dd02;
+
+  /* surfaces */
+  --color-zinc-950: #0c0e10;
+  --color-zinc-900: #14171a;
+
+  /* near-graduation orange so it stays distinct from the yellow */
+  --color-amber-400: #ff9f1c;
+  --color-amber-300: #ffb84d;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: #0c0e10;
+  color: #f2f4f3;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: none;
+}
+
+/* headings use the display font, like vibe/vibe's page titles */
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* bubble labels use the mono font, like vibe/vibe's small labels */
+svg text {
+  font-family: var(--font-mono);
+}
+
+/* hide scrollbar on filter chips */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+.sheet-in {
+  animation: sheet-up 0.25s ease-out;
+}
+
+@keyframes ticker-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.ticker-track {
+  animation: ticker-scroll 60s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track { animation: none; }
+  .ticker { overflow-x: auto; }
+}
