@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
 import type { Token, SizeMetric, ColorMetric } from "../types";
-import { fmtUsd } from "../utils/format";
+import { fmtUsd, timeAgo } from "../utils/format";
 import { floatForce, prefersReducedMotion } from "../utils/float";
 
 interface Props {
@@ -16,6 +16,8 @@ interface Props {
 interface BubbleNode extends d3.SimulationNodeDatum {
   token: Token;
   r: number;
+  tx: number; // the spot this bubble drifts around
+  ty: number;
 }
 
 const SIZE_LABEL: Record<SizeMetric, string> = {
@@ -49,12 +51,43 @@ const changeScale = d3
 
 const gradScale = d3.scaleLinear<string>().domain([0, 1]).range(["#3f3f46", "#14b8a6"]).clamp(true);
 
-const getColor = (m: ColorMetric, t: Token) => {
+// few holders: dim, with a touch of red and green. many holders: bright green
+const holdersScale = d3
+  .scaleLinear<string>()
+  .domain([0, 0.3, 1])
+  .range(["#6b4540", "#3f6b52", "#25e07c"])
+  .clamp(true);
+
+// 0 (fewest holders) to 1 (most holders)
+const holdersT = (t: Token, maxHolders: number) =>
+  Math.min(1, Math.log10(1 + t.holders) / Math.log10(1 + Math.max(2, maxHolders)));
+
+const getColor = (m: ColorMetric, t: Token, maxHolders: number) => {
   if (m === "priceChange24h") return changeScale(t.priceChange24h);
   if (m === "activity") return gradScale(Math.min(1, Math.log10(1 + t.transfers) / 3));
+  if (m === "holders") return holdersScale(holdersT(t, maxHolders));
   return gradScale(t.graduationProgress);
 };
 
+// in holders mode, coins with few holders are see-through and coins with many are solid
+const getOpacity = (m: ColorMetric, t: Token, maxHolders: number) =>
+  m === "holders" ? 0.34 + 0.6 * holdersT(t, maxHolders) : 0.9;
+
+const getGlow = (m: ColorMetric, t: Token, maxHolders: number) =>
+  m === "holders" ? holdersT(t, maxHolders) : 0.6;
+
+// stable 0..1 number from a string, so the layout is the same on every load
+const hash01 = (str: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+};
+
+const REL_MAX = 5; // the biggest bubble is this many times the smallest
+const FILL = 0.3; // share of the round area covered by bubbles (higher = fuller)
 export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, sizeBy, colorBy }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -87,46 +120,75 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
 
     const svg = d3.select(svgEl);
     svg.selectAll("*").remove();
+
+    // soft sphere shading shared by every bubble
+    const defs = svg.append("defs");
+    const hi = defs.append("radialGradient").attr("id", "vr-hi").attr("cx", "32%").attr("cy", "28%").attr("r", "65%");
+    hi.append("stop").attr("offset", "0%").attr("stop-color", "#fff").attr("stop-opacity", 0.4);
+    hi.append("stop").attr("offset", "45%").attr("stop-color", "#fff").attr("stop-opacity", 0.06);
+    hi.append("stop").attr("offset", "100%").attr("stop-color", "#fff").attr("stop-opacity", 0);
+    const shade = defs.append("radialGradient").attr("id", "vr-shade").attr("cx", "50%").attr("cy", "50%").attr("r", "55%");
+    shade.append("stop").attr("offset", "60%").attr("stop-color", "#000").attr("stop-opacity", 0);
+    shade.append("stop").attr("offset", "100%").attr("stop-color", "#000").attr("stop-opacity", 0.45);
+
     const g = svg.append("g");
 
-    // shrink bubbles as the token count grows so everything still fits
-    const density = Math.min(1, Math.sqrt(120 / tokens.length));
-    const maxR = Math.max(22, Math.min(52, Math.min(w, h) * 0.075)) * density;
-    const minR = Math.max(4, (w < 640 ? 8 : 10) * density);
+    // 1) relative sizes: the smallest bubble is 1, the biggest is REL_MAX
     const [minV, maxV] = d3.extent(tokens, (t) => sizeValue(sizeBy, t)) as [number, number];
-    const rScale = d3.scaleSqrt().domain([minV, maxV]).range([minR, maxR]);
+    const rel =
+      sizeBy === "marketCap" || sizeBy === "volume24h"
+        ? d3.scaleSqrt().domain([minV, maxV]).range([1, REL_MAX])
+        : d3.scaleSymlog().constant(1).domain([minV, maxV]).range([1, REL_MAX]);
 
-    // scale bubbles so that together they fill a good share of the screen
-    const m = Math.min(w, h);
-    const areaNow = tokens.reduce((s, t) => s + Math.PI * Math.pow(rScale(sizeValue(sizeBy, t)), 2), 0) || 1;
-    const fit = Math.max(0.8, Math.min(2.4, Math.sqrt((0.34 * m * Math.min(w, m * 1.3)) / areaNow)));
-
-    const nodes: BubbleNode[] = tokens.map((t, i) => ({
-      token: t,
-      r: rScale(sizeValue(sizeBy, t)) * fit,
-      x: w / 2 + Math.cos(i * 2.4) * 8 * Math.sqrt(i),
-      y: h / 2 + Math.sin(i * 2.4) * 8 * Math.sqrt(i),
-    }));
+    // 2) one scale for everything, so bubbles cover about FILL of the round area
+    const discR = (Math.min(w, h) / 2) * 0.94;
+    const relArea = tokens.reduce((s, t) => {
+      const r = rel(sizeValue(sizeBy, t));
+      return s + Math.PI * r * r;
+    }, 0) || 1;
+    let scale = Math.sqrt((FILL * Math.PI * discR * discR) / relArea);
+    scale = Math.min(scale, (Math.min(w, h) * 0.11) / REL_MAX); // no giant bubbles when there are few coins
+    const minPx = w < 640 ? 5 : 7;
+    // 3) spread them evenly over the area in a stable, mixed-up order
+    const order = [...tokens].sort((a, b) => hash01(a.id) - hash01(b.id));
+    const n = order.length;
+    const nodes: BubbleNode[] = order.map((t, i) => {
+      const r = Math.max(minPx, rel(sizeValue(sizeBy, t)) * scale);
+      const angle = i * 2.399963; // golden angle gives an even spread
+      const dist = Math.sqrt((i + 0.5) / n) * Math.max(0, discR - r);
+      const x = w / 2 + Math.cos(angle) * dist;
+      const y = h / 2 + Math.sin(angle) * dist;
+      return { token: t, r, x, y, tx: x, ty: y };
+    });
 
     const node = g
       .selectAll<SVGGElement, BubbleNode>("g.node")
       .data(nodes, (d) => d.token.id)
       .join("g")
       .attr("class", "node")
-      .style("cursor", "pointer");
+      .style("cursor", "pointer")
+      .attr("transform", (d) => `translate(${d.x},${d.y})`);
 
-    node.append("circle").attr("r", (d) => d.r).attr("fill-opacity", 0.85);
+    // glow, body, shadow, highlight (only the body takes pointer events)
+    node.append("circle").attr("class", "halo halo-outer").attr("r", (d) => d.r * 1.35).attr("pointer-events", "none");
+    node.append("circle").attr("class", "halo halo-inner").attr("r", (d) => d.r * 1.14).attr("pointer-events", "none");
+    node.append("circle").attr("class", "base").attr("r", (d) => d.r);
+    node.append("circle").attr("r", (d) => d.r).attr("fill", "url(#vr-shade)").attr("pointer-events", "none");
+    node.append("circle").attr("r", (d) => d.r).attr("fill", "url(#vr-hi)").attr("pointer-events", "none");
 
     node
-      .filter((d) => d.r >= 16)
+      .filter((d) => d.r >= 12)      
       .append("text")
       .text((d) => d.token.ticker.slice(0, 8))
       .attr("text-anchor", "middle")
       .attr("dy", "0.35em")
       .attr("font-size", (d) => Math.max(8, Math.min(14, d.r / 2.6)))
       .attr("fill", "#fff")
+      .attr("stroke", "rgba(0,0,0,0.45)")
+      .attr("stroke-width", 2)
       .attr("pointer-events", "none")
-      .style("font-weight", 600);
+      .style("paint-order", "stroke")
+      .style("font-weight", 700);
 
     node
       .on("click", (event, d) => {
@@ -142,14 +204,15 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
 
     svg.on("click", () => onSelectRef.current(null));
 
+    // each bubble drifts around its own spot, and neighbours nudge each other
     const floating = !prefersReducedMotion();
     const sim = d3
       .forceSimulation(nodes)
-      .velocityDecay(0.55)
-      .force("x", d3.forceX(w / 2).strength(0.035))
-      .force("y", d3.forceY(h / 2).strength(0.035))
-      .force("collide", d3.forceCollide<BubbleNode>((d) => d.r + 3).strength(0.7).iterations(nodes.length > 250 ? 1 : 3))
-      .force("float", floating ? floatForce<BubbleNode>(0.05) : null)
+      .velocityDecay(0.5)
+      .force("x", d3.forceX<BubbleNode>((d) => d.tx).strength(0.03))
+      .force("y", d3.forceY<BubbleNode>((d) => d.ty).strength(0.03))
+      .force("collide", d3.forceCollide<BubbleNode>((d) => d.r + 2.5).strength(0.85).iterations(nodes.length > 250 ? 1 : 2))
+      .force("float", floating ? floatForce<BubbleNode>(0.2) : null)
       .alphaTarget(floating ? 0.06 : 0)
       .on("tick", () => node.attr("transform", (d) => `translate(${d.x},${d.y})`));
 
@@ -172,34 +235,43 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl) return;
+    const maxHolders = d3.max(tokens, (t) => t.holders) || 1;
     const sel = d3.select(svgEl).selectAll<SVGGElement, BubbleNode>("g.node");
 
     sel
       .style("opacity", (d) => (visibleIds.has(d.token.id) ? 1 : 0.07))
       .style("pointer-events", (d) => (visibleIds.has(d.token.id) ? "auto" : "none"));
 
+    const fillOf = (d: BubbleNode) => getColor(colorBy, d.token, maxHolders);
+    const glowOf = (d: BubbleNode) => getGlow(colorBy, d.token, maxHolders);
+
     sel
-      .select<SVGCircleElement>("circle")
-      .attr("fill", (d) => getColor(colorBy, d.token))
+      .select<SVGCircleElement>("circle.halo-outer")
+      .attr("fill", fillOf)
+      .attr("fill-opacity", (d) => 0.09 * glowOf(d));
+    sel
+      .select<SVGCircleElement>("circle.halo-inner")
+      .attr("fill", fillOf)
+      .attr("fill-opacity", (d) => 0.16 * glowOf(d));
+
+    sel
+      .select<SVGCircleElement>("circle.base")
+      .attr("fill", fillOf)
+      .attr("fill-opacity", (d) => getOpacity(colorBy, d.token, maxHolders))
       .attr("stroke", (d) => {
         if (d.token.id === selectedId) return "#ffffff";
-        switch (d.token.status) {
-          case "nearGraduation": return "#ff9f1c";
-          case "graduated": return "#dff902";
-          case "new": return "#38bdf8";
-          default: return "rgba(255,255,255,0.18)";
-        }
+        if (hasMarket && d.token.status === "nearGraduation") return "#ff9f1c";
+        if (hasMarket && d.token.status === "graduated") return "#dff902";
+        return d3.color(fillOf(d))?.brighter(1.1).formatRgb() ?? "rgba(255,255,255,0.3)";
       })
-      .attr("stroke-width", (d) => {
-        if (d.token.id === selectedId) return 4;
-        return d.token.status === "active" ? 1 : 2.5;
-      })
+      .attr("stroke-opacity", (d) => (d.token.id === selectedId ? 1 : 0.75))
+      .attr("stroke-width", (d) => (d.token.id === selectedId ? 3.5 : 1.4))
       .attr("stroke-dasharray", (d) =>
-        d.token.status === "nearGraduation" && d.token.id !== selectedId ? "4 3" : null
+        hasMarket && d.token.status === "nearGraduation" && d.token.id !== selectedId ? "4 3" : null
       );
 
     sel.filter((d) => d.token.id === selectedId).raise();
-  }, [visibleIds, selectedId, colorBy, tokens, size, sizeBy]);
+  }, [visibleIds, selectedId, colorBy, tokens, size, sizeBy, hasMarket]);
 
   const resetView = () => {
     const svgEl = svgRef.current;
@@ -222,6 +294,11 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
               <span className="inline-block h-2 w-14 rounded-full bg-gradient-to-r from-red-500 via-zinc-600 to-green-500" />
               24h change
             </>
+          ) : colorBy === "holders" ? (
+            <>
+              <span className="inline-block h-2 w-14 rounded-full bg-gradient-to-r from-[#6b4540] via-[#3f6b52] to-[#25e07c]" />
+              holders (few to many)
+            </>
           ) : (
             <>
               <span className="inline-block h-2 w-14 rounded-full bg-gradient-to-r from-zinc-700 to-teal-500" />
@@ -229,7 +306,7 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
             </>
           )}
         </div>
-        {hasMarket ? (
+        {hasMarket && (
           <>
             <div className="flex items-center gap-1">
               <span className="inline-block h-3 w-3 rounded-full border-2 border-dashed border-amber-400" /> near graduation
@@ -238,10 +315,6 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
               <span className="inline-block h-3 w-3 rounded-full border-2 border-violet-400" /> graduated
             </div>
           </>
-        ) : (
-          <div className="flex items-center gap-1">
-            <span className="inline-block h-3 w-3 rounded-full border-2 border-sky-400" /> launched in the last 6h
-          </div>
         )}
       </div>
 
@@ -257,7 +330,7 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
           className="pointer-events-none absolute z-10 w-44 rounded-lg border border-white/10 bg-zinc-900/95 p-2 text-xs shadow-lg"
           style={{
             left: Math.max(4, Math.min(tip.x + 12, size.w - 180)),
-            top: Math.max(4, Math.min(tip.y + 12, size.h - 100)),
+            top: Math.max(4, Math.min(tip.y + 12, size.h - 110)),
           }}
         >
           <div className="font-semibold">
@@ -276,6 +349,7 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
             <>
               <div className="mt-1 text-zinc-300">Holders: {tip.t.holders.toLocaleString()}</div>
               <div className="text-zinc-300">Transfers: {tip.t.transfers.toLocaleString()}</div>
+              <div className="text-zinc-300">Launched: {timeAgo(tip.t.launchedAt)}</div>
             </>
           )}
         </div>

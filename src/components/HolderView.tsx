@@ -151,6 +151,16 @@ export default function HolderView({ token, onBack }: Props) {
 
     const svg = d3.select(svgEl);
     svg.selectAll("*").remove();
+    // soft sphere shading shared by every bubble
+    const defs = svg.append("defs");
+    const hi = defs.append("radialGradient").attr("id", "hv-hi").attr("cx", "32%").attr("cy", "28%").attr("r", "65%");
+    hi.append("stop").attr("offset", "0%").attr("stop-color", "#fff").attr("stop-opacity", 0.5);
+    hi.append("stop").attr("offset", "45%").attr("stop-color", "#fff").attr("stop-opacity", 0.07);
+    hi.append("stop").attr("offset", "100%").attr("stop-color", "#fff").attr("stop-opacity", 0);
+    const shade = defs.append("radialGradient").attr("id", "hv-shade").attr("cx", "50%").attr("cy", "50%").attr("r", "55%");
+    shade.append("stop").attr("offset", "60%").attr("stop-color", "#000").attr("stop-opacity", 0);
+    shade.append("stop").attr("offset", "100%").attr("stop-color", "#000").attr("stop-opacity", 0.5);
+
     const g = svg.append("g");
 
     const k = Math.max(0.9, Math.min(1.8, Math.min(w, h) / 360));
@@ -199,16 +209,35 @@ export default function HolderView({ token, onBack }: Props) {
       .attr("class", "node")
       .style("cursor", (d) => (d.isCenter ? "default" : "pointer"));
 
+        const fillOf = (d: WebNode) => {
+      if (d.isCenter) return "#1b1f23";
+      if (d.holder!.isContract) return "#27272a";
+      if (d.holder!.isCreator) return "#dff902";
+      return "#14b8a6";
+    };
+    const haloOf = (d: WebNode) => (d.isCenter ? "#dff902" : fillOf(d));
+
+    // glow, body, shadow, highlight (only the body takes clicks)
     node
       .append("circle")
+      .attr("r", (d) => d.r * 1.35)
+      .attr("fill", haloOf)
+      .attr("fill-opacity", (d) => (d.isCenter ? 0.06 : 0.08))
+      .attr("pointer-events", "none");
+    node
+      .append("circle")
+      .attr("r", (d) => d.r * 1.14)
+      .attr("fill", haloOf)
+      .attr("fill-opacity", (d) => (d.isCenter ? 0.1 : 0.15))
+      .attr("pointer-events", "none");
+    node
+      .append("circle")
+      .attr("class", "base")
       .attr("r", (d) => d.r)
-      .attr("fill", (d) => {
-        if (d.isCenter) return "#1b1f23";
-        if (d.holder!.isContract) return "#27272a";
-        if (d.holder!.isCreator) return "#dff902";
-        return "#14b8a6";
-      })
-      .attr("fill-opacity", (d) => (d.isCenter ? 1 : 0.85));
+      .attr("fill", fillOf)
+      .attr("fill-opacity", (d) => (d.isCenter ? 1 : 0.92));
+    node.append("circle").attr("r", (d) => d.r).attr("fill", "url(#hv-shade)").attr("pointer-events", "none");
+    node.append("circle").attr("r", (d) => d.r).attr("fill", "url(#hv-hi)").attr("pointer-events", "none");
 
     node
       .filter((d) => d.isCenter || d.r >= 18)
@@ -273,7 +302,7 @@ export default function HolderView({ token, onBack }: Props) {
     if (!svgEl) return;
     const sel = d3.select(svgEl).selectAll<SVGGElement, WebNode>("g.node");
     sel
-      .select<SVGCircleElement>("circle")
+      .select<SVGCircleElement>("circle.base")
       .attr("stroke", (d) => {
         if (d.isCenter) return "#dff902";
         if (d.id === focus) return "#ffffff";

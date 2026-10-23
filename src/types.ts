@@ -48,4 +48,4 @@ export interface DataProvider {
 export type FilterKey = "all" | TokenStatus;
 
 export type SizeMetric = "marketCap" | "volume24h" | "uniqueTraders" | "holders" | "transfers";
-export type ColorMetric = "priceChange24h" | "graduationProgress" | "activity";
+export type ColorMetric = "priceChange24h" | "graduationProgress" | "activity" | "holders";

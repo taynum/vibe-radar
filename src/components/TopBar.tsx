@@ -25,8 +25,10 @@ const MARKET_COLOR: { value: ColorMetric; label: string }[] = [
   { value: "priceChange24h", label: "Color: 24h change" },
   { value: "graduationProgress", label: "Color: Graduation" },
 ];
-const CHAIN_COLOR: { value: ColorMetric; label: string }[] = [{ value: "activity", label: "Color: Activity" }];
-
+const CHAIN_COLOR: { value: ColorMetric; label: string }[] = [
+  { value: "holders", label: "Color: Holders" },
+  { value: "activity", label: "Color: Activity" },
+];
 const selectCls =
   "h-11 min-w-0 flex-1 rounded-xl border border-white/10 bg-transparent px-3 font-mono text-[11px] uppercase tracking-wide text-zinc-200 outline-none focus:border-violet-400/60 sm:flex-none [&>option]:bg-zinc-900 [&>option]:normal-case";
 
