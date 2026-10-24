@@ -216,14 +216,18 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
       this.appendChild(pop);
     });
 
+    // bubbles leave the centre first and the outer ones follow, so the burst flows outward
+    const maxD = Math.max(1, d3.max(nodes, (d) => Math.hypot(d.tx - w / 2, d.ty - h / 2)) ?? 1);
+    const delayOf = (d: BubbleNode) => (Math.hypot(d.tx - w / 2, d.ty - h / 2) / maxD) * 380;
+
     if (intro) {
       node
         .select<SVGGElement>("g.pop")
         .attr("transform", "scale(0)")
         .transition()
-        .delay((d) => 30 + Math.hypot(d.tx - w / 2, d.ty - h / 2) * 1.1)
-        .duration(1000)
-        .ease(d3.easeElasticOut.amplitude(1).period(0.5))
+        .delay((d) => 20 + delayOf(d))
+        .duration(900)
+        .ease(d3.easeBackOut.overshoot(1.8))
         .attr("transform", "scale(1)");
     }
 
@@ -243,11 +247,11 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
 
     // each bubble drifts around its own spot, and neighbours nudge each other.
     // during the spring-out the pull is stronger and the damping lower, so they overshoot and bounce
-    const fx = d3.forceX<BubbleNode>((d) => d.tx).strength(intro ? 0.1 : 0.03);
-    const fy = d3.forceY<BubbleNode>((d) => d.ty).strength(intro ? 0.1 : 0.03);
+    const fx = d3.forceX<BubbleNode>((d) => d.tx).strength(0.03);
+    const fy = d3.forceY<BubbleNode>((d) => d.ty).strength(0.03);
     const sim = d3
       .forceSimulation(nodes)
-      .velocityDecay(intro ? 0.3 : 0.5)
+      .velocityDecay(0.5)
       .force("x", fx)
       .force("y", fy)
       .force("collide", d3.forceCollide<BubbleNode>((d) => d.r + 2.5).strength(0.85).iterations(nodes.length > 250 ? 1 : 2))
@@ -255,11 +259,32 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
       .alphaTarget(floating ? 0.06 : 0)
       .on("tick", () => node.attr("transform", (d) => `translate(${d.x},${d.y})`));
 
-    const settle = window.setTimeout(() => {
-      fx.strength(0.03);
-      fy.strength(0.03);
-      sim.velocityDecay(0.5);
-    }, 2200);
+    // fly every bubble from the centre out to its place; the float takes over when they land
+    let flight: d3.Timer | null = null;
+    if (intro) {
+      nodes.forEach((d) => {
+        d.fx = w / 2;
+        d.fy = h / 2;
+      });
+      const ease = d3.easeBackOut.overshoot(1.15);
+      flight = d3.timer((elapsed) => {
+        let done = true;
+        nodes.forEach((d) => {
+          const p = Math.min(1, Math.max(0, (elapsed - delayOf(d)) / 900));
+          if (p < 1) done = false;
+          const e = ease(p);
+          d.fx = w / 2 + (d.tx - w / 2) * e;
+          d.fy = h / 2 + (d.ty - h / 2) * e;
+        });
+        if (done) {
+          nodes.forEach((d) => {
+            d.fx = null;
+            d.fy = null;
+          });
+          flight?.stop();
+        }
+      });
+    }
 
     const zoom = d3
       .zoom<SVGSVGElement, unknown>()
@@ -270,7 +295,7 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
 
     return () => {
       window.clearTimeout(introMark);
-      window.clearTimeout(settle);
+      flight?.stop();
       sim.stop();
       svg.on(".zoom", null);
       svg.on("click", null);
