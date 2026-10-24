@@ -71,3 +71,87 @@ svg text {
   .ticker-track { animation: none; }
   .ticker { overflow-x: auto; }
 }
+@keyframes vj-bar {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+@keyframes vj-hop {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-46px) scale(1.06); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes vj-fall {
+  0% { transform: translateY(0) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(420px) rotate(40deg); opacity: 0; }
+}
+@keyframes vj-pop {
+  0% { transform: scale(0.92); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+/* ---------- Roblox-style UI helpers ---------- */
+.rbx-text {
+  text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 3px 0 #000;
+}
+.btn3d {
+  border: 3px solid #000;
+  border-radius: 14px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  box-shadow: 0 6px 0 #000, inset 0 -6px 0 rgba(0, 0, 0, 0.22), inset 0 3px 0 rgba(255, 255, 255, 0.25);
+  transition: transform 80ms, box-shadow 80ms;
+  user-select: none;
+}
+.btn3d:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #000, inset 0 -3px 0 rgba(0, 0, 0, 0.22), inset 0 3px 0 rgba(255, 255, 255, 0.25);
+}
+.btn3d:disabled {
+  opacity: 0.5;
+}
+.btn3d-lime {
+  background: #dff902;
+  color: #0c0f08;
+}
+.btn3d-dark {
+  background: #2b3038;
+  color: #fff;
+}
+
+/* ---------- Chef Monocle, the wandering guide ---------- */
+@keyframes mascot-walk {
+  0% { left: 3%; }
+  46% { left: calc(97% - 70px); }
+  50% { left: calc(97% - 70px); }
+  96% { left: 3%; }
+  100% { left: 3%; }
+}
+@keyframes mascot-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes mascot-face {
+  0% { transform: scaleX(1); }
+  48% { transform: scaleX(-1); }
+  98% { transform: scaleX(1); }
+}
+.mascot-walker {
+  left: 3%;
+  animation: mascot-walk 70s ease-in-out infinite;
+}
+.mascot-walker:hover {
+  animation-play-state: paused;
+}
+.mascot-bob {
+  animation: mascot-bob 0.7s ease-in-out infinite;
+}
+.mascot-face {
+  animation: mascot-face 70s step-end infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot-walker,
+  .mascot-bob,
+  .mascot-face {
+    animation: none;
+  }
+}

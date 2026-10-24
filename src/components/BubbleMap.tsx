@@ -88,12 +88,15 @@ const hash01 = (str: string) => {
 
 const REL_MAX = 5; // the biggest bubble is this many times the smallest
 const FILL = 0.3; // share of the round area covered by bubbles (higher = fuller)
+
 export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, sizeBy, colorBy }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  // remembers what the spring-out animation last played for, so a resize doesn't replay it
+  const introRef = useRef<{ tokens: Token[] | null; sizeBy: string }>({ tokens: null, sizeBy: "" });
 
   const hasMarket = tokens.some((t) => t.marketCap > 0);
 
@@ -117,6 +120,12 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
     const svgEl = svgRef.current;
     if (!svgEl || size.w === 0 || size.h === 0 || tokens.length === 0) return;
     const { w, h } = size;
+
+    const floating = !prefersReducedMotion();
+    const intro = floating && (introRef.current.tokens !== tokens || introRef.current.sizeBy !== sizeBy);
+    const introMark = window.setTimeout(() => {
+      introRef.current = { tokens, sizeBy };
+    }, 60);
 
     const svg = d3.select(svgEl);
     svg.selectAll("*").remove();
@@ -149,6 +158,7 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
     let scale = Math.sqrt((FILL * Math.PI * discR * discR) / relArea);
     scale = Math.min(scale, (Math.min(w, h) * 0.11) / REL_MAX); // no giant bubbles when there are few coins
     const minPx = w < 640 ? 5 : 7;
+
     // 3) spread them evenly over the area in a stable, mixed-up order
     const order = [...tokens].sort((a, b) => hash01(a.id) - hash01(b.id));
     const n = order.length;
@@ -156,9 +166,17 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
       const r = Math.max(minPx, rel(sizeValue(sizeBy, t)) * scale);
       const angle = i * 2.399963; // golden angle gives an even spread
       const dist = Math.sqrt((i + 0.5) / n) * Math.max(0, discR - r);
-      const x = w / 2 + Math.cos(angle) * dist;
-      const y = h / 2 + Math.sin(angle) * dist;
-      return { token: t, r, x, y, tx: x, ty: y };
+      const tx = w / 2 + Math.cos(angle) * dist;
+      const ty = h / 2 + Math.sin(angle) * dist;
+      return {
+        token: t,
+        r,
+        // for the spring-out animation every bubble starts in the middle
+        x: intro ? w / 2 + (hash01(t.id + "x") - 0.5) * 10 : tx,
+        y: intro ? h / 2 + (hash01(t.id + "y") - 0.5) * 10 : ty,
+        tx,
+        ty,
+      };
     });
 
     const node = g
@@ -177,7 +195,7 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
     node.append("circle").attr("r", (d) => d.r).attr("fill", "url(#vr-hi)").attr("pointer-events", "none");
 
     node
-      .filter((d) => d.r >= 12)      
+      .filter((d) => d.r >= 12)
       .append("text")
       .text((d) => d.token.ticker.slice(0, 8))
       .attr("text-anchor", "middle")
@@ -189,6 +207,25 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
       .attr("pointer-events", "none")
       .style("paint-order", "stroke")
       .style("font-weight", 700);
+
+    // wrap each bubble's parts in one group, so the whole bubble can spring in
+    node.each(function () {
+      const pop = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      pop.setAttribute("class", "pop");
+      while (this.firstChild) pop.appendChild(this.firstChild);
+      this.appendChild(pop);
+    });
+
+    if (intro) {
+      node
+        .select<SVGGElement>("g.pop")
+        .attr("transform", "scale(0)")
+        .transition()
+        .delay((d) => 30 + Math.hypot(d.tx - w / 2, d.ty - h / 2) * 1.1)
+        .duration(1000)
+        .ease(d3.easeElasticOut.amplitude(1).period(0.5))
+        .attr("transform", "scale(1)");
+    }
 
     node
       .on("click", (event, d) => {
@@ -204,17 +241,25 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
 
     svg.on("click", () => onSelectRef.current(null));
 
-    // each bubble drifts around its own spot, and neighbours nudge each other
-    const floating = !prefersReducedMotion();
+    // each bubble drifts around its own spot, and neighbours nudge each other.
+    // during the spring-out the pull is stronger and the damping lower, so they overshoot and bounce
+    const fx = d3.forceX<BubbleNode>((d) => d.tx).strength(intro ? 0.1 : 0.03);
+    const fy = d3.forceY<BubbleNode>((d) => d.ty).strength(intro ? 0.1 : 0.03);
     const sim = d3
       .forceSimulation(nodes)
-      .velocityDecay(0.5)
-      .force("x", d3.forceX<BubbleNode>((d) => d.tx).strength(0.03))
-      .force("y", d3.forceY<BubbleNode>((d) => d.ty).strength(0.03))
+      .velocityDecay(intro ? 0.3 : 0.5)
+      .force("x", fx)
+      .force("y", fy)
       .force("collide", d3.forceCollide<BubbleNode>((d) => d.r + 2.5).strength(0.85).iterations(nodes.length > 250 ? 1 : 2))
       .force("float", floating ? floatForce<BubbleNode>(0.2) : null)
       .alphaTarget(floating ? 0.06 : 0)
       .on("tick", () => node.attr("transform", (d) => `translate(${d.x},${d.y})`));
+
+    const settle = window.setTimeout(() => {
+      fx.strength(0.03);
+      fy.strength(0.03);
+      sim.velocityDecay(0.5);
+    }, 2200);
 
     const zoom = d3
       .zoom<SVGSVGElement, unknown>()
@@ -224,6 +269,8 @@ export default function BubbleMap({ tokens, visibleIds, selectedId, onSelect, si
     zoomRef.current = zoom;
 
     return () => {
+      window.clearTimeout(introMark);
+      window.clearTimeout(settle);
       sim.stop();
       svg.on(".zoom", null);
       svg.on("click", null);

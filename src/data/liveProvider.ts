@@ -6,7 +6,7 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 const PAGE_SIZE = 80;
 const MAX_PAGES = 12;
 const CONCURRENCY = 4;
-const CACHE_KEY = "vibe-radar:live:v3";
+const CACHE_KEY = "vibe-radar:live:v5";
 const CACHE_MS = 5 * 60 * 1000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -117,6 +117,10 @@ async function resolveToken(l: Launch): Promise<Row | null> {
   if (!tk) return null;
 
   const address = String(tk.address_hash ?? tk.address).toLowerCase();
+  // the pair is the other token that moves in the launch transaction (none means ETH)
+  const other = items.find((t) => t?.token && String(t.token.address_hash ?? t.token.address).toLowerCase() !== address);
+  const otherSymbol: string = String(other?.token?.symbol ?? "").toUpperCase();
+  const pair = !other ? "ETH" : otherSymbol === "WETH" ? "ETH" : otherSymbol || "OTHER";
   let name: string = tk.name ?? "";
   let symbol: string = tk.symbol ?? "";
   let holders = Number(tk.holders_count);
@@ -157,6 +161,7 @@ async function resolveToken(l: Launch): Promise<Row | null> {
       graduationProgress: 0,
       status: isNew ? "new" : "active",
       creatorId: l.creator,
+      pair,
       holders,
       transfers,
     },

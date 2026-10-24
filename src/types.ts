@@ -14,6 +14,7 @@ export interface Token {
   creatorId: string;
   holders: number;
   transfers: number;
+  pair?: string; // what the coin was launched against, e.g. ETH, VIBEVIBE, NVDA
 }
 
 export interface CreatorTx {

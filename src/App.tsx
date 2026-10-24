@@ -11,6 +11,8 @@ import HolderView from "./components/HolderView";
 import TickerStrip from "./components/TickerStrip";
 import GameBanner from "./components/GameBanner";
 import GameOverlay from "./components/GameOverlay";
+import PulseOverlay from "./components/PulseOverlay";
+import Mascot from "./components/Mascot";
 import { LoadingView, ErrorView, EmptyView } from "./components/StatusViews";
 import type { FilterKey, SizeMetric, ColorMetric, Token } from "./types";
 
@@ -25,6 +27,7 @@ export default function App() {
   const [creatorViewId, setCreatorViewId] = useState<string | null>(null);
   const [holderViewId, setHolderViewId] = useState<string | null>(null);
   const [gameOpen, setGameOpen] = useState(false);
+  const [pulseOpen, setPulseOpen] = useState(false);
 
   // Live chain data has no market cap, so switch to holders automatically
   const marketData = useMemo(() => (snapshot ? snapshot.tokens.some((t) => t.marketCap > 0) : true), [snapshot]);
@@ -56,6 +59,14 @@ export default function App() {
     });
     return ids;
   }, [snapshot, query, filter, filters]);
+
+  const pairs = useMemo(() => {
+    const m = new Map<string, number>();
+    snapshot?.tokens.forEach((t) => {
+      if (t.pair) m.set(t.pair, (m.get(t.pair) ?? 0) + 1);
+    });
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+  }, [snapshot]);
 
   const coinsByCreator = useMemo(() => {
     const m = new Map<string, Token[]>();
@@ -108,7 +119,7 @@ export default function App() {
             />
             {snapshot && <TickerStrip tokens={snapshot.tokens} marketData={marketData} onPick={setSelectedId} />}
             <FilterChips value={filter} onChange={setFilter} counts={counts} />
-            <FilterBar filters={filters} onChange={setFilters} onPlay={scrollToGame} />
+            <FilterBar filters={filters} onChange={setFilters} onPlay={scrollToGame} onPulse={() => setPulseOpen(true)} pairs={pairs} />
           </>
         )}
 
@@ -205,7 +216,23 @@ export default function App() {
 
       {/* BELOW THE FOLD: the game */}
       <GameBanner onPlay={() => setGameOpen(true)} />
-      {gameOpen && <GameOverlay onClose={() => setGameOpen(false)} />}
+      <Mascot
+        tokens={snapshot?.tokens ?? []}
+        isDemo={snapshot?.isDemo ?? true}
+        hideOnSmall={Boolean(selected)}
+        onFilters={(f) => setFilters((prev) => ({ ...prev, ...f }))}
+        onQuery={setQuery}
+        onFocusToken={(id) => {
+          setSelectedId(id);
+          document.querySelector("section")?.scrollIntoView({ behavior: "smooth" });
+        }}
+        onReset={clearAll}
+        onPlay={() => setGameOpen(true)}
+        searchChain={searchChain}
+        onPulse={() => setPulseOpen(true)}
+      />
+      {gameOpen && <GameOverlay onClose={() => setGameOpen(false)} tokens={snapshot?.tokens ?? []} />}
+      {pulseOpen && <PulseOverlay onClose={() => setPulseOpen(false)} />}
     </div>
   );
 }

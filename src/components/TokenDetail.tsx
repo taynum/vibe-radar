@@ -56,6 +56,11 @@ export default function TokenDetail({ token, onClose, creatorCoinCount, onViewCr
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${s.cls}`}>{s.label}</span>
+        {token.pair && (
+          <span className="rounded-full bg-white/10 px-2.5 py-1 font-mono text-[11px] uppercase text-zinc-300">
+            vs {token.pair}
+          </span>
+        )}
         {hasMarket && (
           <span
             className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
